@@ -134,7 +134,7 @@ public class GameHub(
         return Task.CompletedTask;
     }
 
-    public Task UpdatePlayerPosition(Position newPosition)
+    public async Task UpdatePlayerPosition(Position newPosition)
     {
         var player = playerConnectionService.GetPlayerByConnectionId(Context.ConnectionId);
         if (player is null)
@@ -142,7 +142,7 @@ public class GameHub(
             logger.LogWarning(
                 "UpdatePlayerPosition called but player not found - ConnectionId: {ConnectionId}",
                 Context.ConnectionId);
-            return Task.CompletedTask;
+            return;
         }
 
         var lobby = lobbyManager.GetLobbyByPlayer(player);
@@ -151,27 +151,32 @@ public class GameHub(
             logger.LogWarning(
                 "UpdatePlayerPosition called but player is not in lobby - ConnectionId: {ConnectionId}",
                 Context.ConnectionId);
-            return Task.CompletedTask;
+            return;
         }
 
-        if (!player.IsAlive) return Task.CompletedTask;
+        if (!player.IsAlive) return;
 
         var result = gameService.ValidateAndUpdatePosition(player, newPosition, lobby);
 
-        if (result.NeedsCorrection)
+        if (result.NeedsCorrection && result.CollisionCorrections.Count == 0)
         {
             _ = Clients.Client(Context.ConnectionId).PositionCorrected(result.FinalPosition);
         }
+        var idBasedCorrections = result.CollisionCorrections.Select(kvp => (kvp.Key.Id, kvp.Value)).ToDictionary();
+        if (result.CollisionCorrections.Count > 0)
+            await Clients.Client(Context.ConnectionId).CollisionDetected(idBasedCorrections);
 
         foreach (var otherPlayer in result.PlayersToNotify)
         {
             var otherConnectionId = playerConnectionService.GetConnectionIdByPlayer(otherPlayer);
             if (otherConnectionId is not null)
             {
-                _ = Clients.Client(otherConnectionId).PlayerPositionUpdated(player.Id, result.FinalPosition);
+                if (result.CollisionCorrections.Count > 0)
+                    await Clients.Client(otherConnectionId).CollisionDetected(idBasedCorrections);
+                else
+                    _ = Clients.Client(otherConnectionId).PlayerPositionUpdated(player.Id, result.FinalPosition);
             }
         }
-        return Task.CompletedTask;
     }
 
     public Task<bool> Dash(double xVelocity, double yVelocity)

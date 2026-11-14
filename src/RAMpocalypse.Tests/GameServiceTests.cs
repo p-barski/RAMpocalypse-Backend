@@ -3,8 +3,8 @@ using RAMpocalypse.Server.Game;
 using RAMpocalypse.Server.Services;
 using Xunit;
 
+[assembly: CaptureConsole]
 namespace RAMpocalypse.Tests;
-
 public class GameServiceTests
 {
     // Places `target` just in front of `attacker` (both facing angle 0) so melee/special/projectile
@@ -395,5 +395,183 @@ public class GameServiceTests
 
         var expectedWeaponX = result.RespawnPosition.X < 960 ? 10 : -10;
         Assert.Equal(expectedWeaponX, attacker.SubEntities[0].Position.X);
+    }
+
+    [Fact]
+    public void ResolvePlayerCollisions_NoCollision_WhenPlayersAreFarApart()
+    {
+        var gameConfig = Substitute.For<IGameConfig>();
+        gameConfig.GameWidth.Returns(800);
+        gameConfig.GameHeight.Returns(600);
+        gameConfig.MovementSpeed.Returns(500);
+        gameConfig.PositionUpdateIntervalMs.Returns(30);
+
+        var spriteData = new SpriteData("png", 64, 32, 2);
+
+        var playerA = new Player("p1", spriteData)
+        {
+            Position = new Position(100.0, 100.0),
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+        var playerB = new Player("p2", spriteData)
+        {
+            Position = new Position(300.0, 300.0),
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+
+        var lobby = new GameLobby("l1", MaxNumberOfPlayers.Four, DateTime.UtcNow);
+        lobby.AddPlayer(playerA);
+        lobby.AddPlayer(playerB);
+
+        var sut = new GameService(gameConfig, TimeProvider.System);
+        var result = sut.ValidateAndUpdatePosition(playerA, new Position(105.0, 105.0), lobby);
+
+        Assert.False(result.NeedsCorrection);
+        Assert.Empty(result.CollisionCorrections);
+    }
+
+    [Fact]
+    public void ResolvePlayerCollisions_EqualPush_WhenTwoPlayersOverlap()
+    {
+        var gameConfig = Substitute.For<IGameConfig>();
+        gameConfig.GameWidth.Returns(800);
+        gameConfig.GameHeight.Returns(600);
+        gameConfig.MovementSpeed.Returns(500);
+        gameConfig.PositionUpdateIntervalMs.Returns(30);
+
+        var spriteData = new SpriteData("png", 64, 32, 2);
+
+        var timeProvider = new TestTimeProvider(1_000_000);
+        var playerA = new Player("p1", spriteData)
+        {
+            Position = new Position(100.0, 100.0),
+            LastPositionUpdateTime = timeProvider.GetUtcNow().UtcDateTime.AddSeconds(-0.5),
+        };
+        var playerB = new Player("p2", spriteData)
+        {
+            Position = new Position(230.0, 166.0), // 2 pixel difference in x and y
+            LastPositionUpdateTime = timeProvider.GetUtcNow().UtcDateTime.AddSeconds(-0.5),
+        };
+
+        var lobby = new GameLobby("l1", MaxNumberOfPlayers.Four, DateTime.UtcNow);
+        lobby.AddPlayer(playerA);
+        lobby.AddPlayer(playerB);
+
+        var sut = new GameService(gameConfig, timeProvider);
+        // 8 pixels of x overlap, 2 pixels of y overlap
+        var result = sut.ValidateAndUpdatePosition(playerA, new Position(110.0, 104.0), lobby);
+
+        Assert.True(result.NeedsCorrection);
+        Assert.Equal(2, result.CollisionCorrections.Count);
+        Assert.Contains(playerA, result.CollisionCorrections.Keys);
+        Assert.Contains(playerB, result.CollisionCorrections.Keys);
+
+        // PlayerA's correction, 1 pixel up on Y-axis
+        Assert.Equal(110.0, result.FinalPosition.X);
+        Assert.Equal(103.0, result.FinalPosition.Y);
+        Assert.Equal(result.FinalPosition, playerA.Position);
+        Assert.Equal(result.FinalPosition, result.CollisionCorrections[playerA]);
+
+        // PlayerB's correction, 1 pixel down on Y-axis
+        Assert.Equal(230.0, result.CollisionCorrections[playerB].X);
+        Assert.Equal(167.0, result.CollisionCorrections[playerB].Y);
+    }
+
+    [Fact]
+    public void ResolvePlayerCollisions_OtherPlayersClampedToBoundaries_WhenPushedOutOfBounds()
+    {
+        // Setup: player near the right boundary, collision pushes playerB right
+        var gameConfig = Substitute.For<IGameConfig>();
+        gameConfig.GameWidth.Returns(800);
+        gameConfig.GameHeight.Returns(600);
+        gameConfig.MovementSpeed.Returns(500);
+        gameConfig.PositionUpdateIntervalMs.Returns(30);
+
+        var spriteData = new SpriteData("png", 64, 32, 2);
+
+        // PlayerA near right boundary, PlayerB further right — both near the boundary
+        var playerA = new Player("p1", spriteData)
+        {
+            Position = new Position(604.0, 300.0),
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+        var playerB = new Player("p2", spriteData)
+        {
+            Position = new Position(734.0, 300.0),
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+
+        var lobby = new GameLobby("l1", MaxNumberOfPlayers.Four, DateTime.UtcNow);
+        lobby.AddPlayer(playerA);
+        lobby.AddPlayer(playerB);
+
+        var sut = new GameService(gameConfig, TimeProvider.System);
+        // 10 pixels of x overlap
+        var result = sut.ValidateAndUpdatePosition(playerA, new Position(616.0, 300.0), lobby);
+
+        Assert.True(result.NeedsCorrection);
+        Assert.Equal(2, result.CollisionCorrections.Count);
+        Assert.Contains(playerA, result.CollisionCorrections.Keys);
+        Assert.Contains(playerB, result.CollisionCorrections.Keys);
+
+        // moved 5 pixels back
+        Assert.Equal(611.0, result.CollisionCorrections[playerA].X);
+        Assert.Equal(300.0, result.CollisionCorrections[playerA].Y);
+        Assert.Equal(result.FinalPosition, playerA.Position);
+        Assert.Equal(result.FinalPosition, result.CollisionCorrections[playerA]);
+
+        // moved to the game boundary (736)
+        // normally it would go to 734+5 = 739 which is outside
+        var boundaryX = gameConfig.GameWidth - spriteData.Width * spriteData.ScaleFactor / 2;
+        Assert.Equal(boundaryX, result.CollisionCorrections[playerB].X);
+        Assert.Equal(300.0, result.CollisionCorrections[playerB].Y);
+    }
+
+    [Fact]
+    public void ResolvePlayerCollisions_BoundaryClampAfterCollision_PositionClampedToGameBounds()
+    {
+        var gameConfig = Substitute.For<IGameConfig>();
+        gameConfig.GameWidth.Returns(800);
+        gameConfig.GameHeight.Returns(600);
+        gameConfig.MovementSpeed.Returns(500);
+        gameConfig.PositionUpdateIntervalMs.Returns(30);
+
+        var spriteData = new SpriteData("png", 16, 8, 1);
+
+        var playerA = new Player("p1", spriteData)
+        {
+            Position = new Position(8.0, 4.0), // upper left corner of game boundaries
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+        var playerB = new Player("p2", spriteData)
+        {
+            Position = new Position(12.0, 8.0),
+            LastPositionUpdateTime = DateTime.UtcNow.AddSeconds(-0.5),
+        };
+
+        var lobby = new GameLobby("l1", MaxNumberOfPlayers.Four, DateTime.UtcNow);
+        lobby.AddPlayer(playerA);
+        lobby.AddPlayer(playerB);
+
+        var sut = new GameService(gameConfig, timeProvider: TimeProvider.System);
+        // 12 pixels of x overlap, 6 pixels of y overlap
+        var result = sut.ValidateAndUpdatePosition(playerA, new Position(8.0, 6.0), lobby);
+
+        Assert.True(result.NeedsCorrection);
+        Assert.Equal(2, result.CollisionCorrections.Count);
+        Assert.Contains(playerA, result.CollisionCorrections.Keys);
+        Assert.Contains(playerB, result.CollisionCorrections.Keys);
+
+        // Should still be in upper left corner 8x 4y
+        var boundaryX = spriteData.Width * spriteData.ScaleFactor / 2;
+        var boundaryY = spriteData.Height * spriteData.ScaleFactor / 2;
+        Assert.Equal(boundaryX, result.CollisionCorrections[playerA].X);
+        Assert.Equal(boundaryY, result.CollisionCorrections[playerA].Y);
+        Assert.Equal(result.FinalPosition, playerA.Position);
+        Assert.Equal(result.FinalPosition, result.CollisionCorrections[playerA]);
+
+        // moved 3 pixels down
+        Assert.Equal(12.0, result.CollisionCorrections[playerB].X);
+        Assert.Equal(11.0, result.CollisionCorrections[playerB].Y);
     }
 }

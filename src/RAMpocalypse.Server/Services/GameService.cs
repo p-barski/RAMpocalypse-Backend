@@ -66,11 +66,19 @@ public class GameService(IGameConfig gameConfig, TimeProvider timeProvider) : IG
         if (!needsCorrection) finalPosition = newPosition;
 
         player.Position = finalPosition;
+
+        var collisionResult = ResolvePlayerCollisions(lobby, player);
+        finalPosition = collisionResult.finalPosition;
+        var hasCollision = collisionResult.corrections.Count > 0;
+
+        player.Position = finalPosition;
+
         return new()
         {
-            NeedsCorrection = needsCorrection,
+            NeedsCorrection = needsCorrection || hasCollision,
             FinalPosition = finalPosition,
             PlayersToNotify = lobby.Players.Where(p => p != player).ToList(),
+            CollisionCorrections = collisionResult.corrections,
         };
     }
 
@@ -367,6 +375,75 @@ public class GameService(IGameConfig gameConfig, TimeProvider timeProvider) : IG
             }],
             PlayersToNotify = lobby.Players,
         };
+    }
+
+    private (Position finalPosition, Dictionary<Player, Position> corrections) ResolvePlayerCollisions(
+        GameLobby lobby,
+        Player movingPlayer)
+    {
+        var halfWidthA = movingPlayer.SpriteData.Width * movingPlayer.SpriteData.ScaleFactor / 2.0;
+        var halfHeightA = movingPlayer.SpriteData.Height * movingPlayer.SpriteData.ScaleFactor / 2.0;
+
+        var corrections = new Dictionary<Player, Position>();
+        var movingPlayerCorrection = new Position(0, 0);
+
+        foreach (var other in lobby.Players)
+        {
+            if (other == movingPlayer) continue;
+            if (!other.IsAlive) continue;
+
+            // Other player's sprite half-width/height
+            var halfWidthB = other.SpriteData.Width * other.SpriteData.ScaleFactor / 2.0;
+            var halfHeightB = other.SpriteData.Height * other.SpriteData.ScaleFactor / 2.0;
+
+            // AABB overlap on each axis
+            var overlapX = halfWidthA + halfWidthB - Math.Abs(movingPlayer.Position.X - other.Position.X);
+            var overlapY = halfHeightA + halfHeightB - Math.Abs(movingPlayer.Position.Y - other.Position.Y);
+
+            // Both overlaps must be positive for a collision
+            if (overlapX <= 0 || overlapY <= 0) continue;
+            Position correction;
+            var relativeOverlapX = overlapX / (halfWidthA + halfWidthB);
+            var relativeOverlapY = overlapY / (halfHeightA + halfHeightB);
+            if (relativeOverlapX < relativeOverlapY) // X-axis
+            {
+                var xDirection = movingPlayer.Position.X > other.Position.X ? 1 : -1;
+                correction = new Position(xDirection * overlapX / 2, 0);
+            }
+            else // Y-axis
+            {
+                var yDirection = movingPlayer.Position.Y > other.Position.Y ? 1 : -1;
+                correction = new Position(0, yDirection * overlapY / 2);
+            }
+
+            movingPlayerCorrection += correction;
+            var correctedPosition = other.Position - correction;
+
+            // Clamp to game boundaries
+            correctedPosition = new(
+                Math.Clamp(correctedPosition.X, halfWidthB, gameConfig.GameWidth - halfWidthB),
+                Math.Clamp(correctedPosition.Y, halfHeightB, gameConfig.GameHeight - halfHeightB),
+                other.Position.Angle);
+            corrections[other] = correctedPosition;
+        }
+
+        var finalPosition = movingPlayer.Position + movingPlayerCorrection;
+
+        // Clamp to game boundaries
+        var halfScaleFactor = movingPlayer.SpriteData.ScaleFactor / 2;
+        var minWidth = movingPlayer.SpriteData.Width * halfScaleFactor;
+        var minHeight = movingPlayer.SpriteData.Height * halfScaleFactor;
+        var maxWidth = gameConfig.GameWidth - minWidth;
+        var maxHeight = gameConfig.GameHeight - minHeight;
+
+        finalPosition = new(
+            Math.Clamp(finalPosition.X, minWidth, maxWidth),
+                Math.Clamp(finalPosition.Y, minHeight, maxHeight),
+                movingPlayer.Position.Angle);
+
+        if (finalPosition != movingPlayer.Position)
+            corrections[movingPlayer] = finalPosition;
+        return (finalPosition, corrections);
     }
 
     public Player? CheckWinCondition(GameLobby lobby)

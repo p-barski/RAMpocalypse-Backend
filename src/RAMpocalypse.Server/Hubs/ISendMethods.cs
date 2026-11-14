@@ -8,6 +8,7 @@ public interface ISendMethods
     Task ArmSwitched(string playerId);
     Task PlayerPositionUpdated(string playerId, Position position);
     Task PositionCorrected(Position correctedPosition);
+    Task CollisionDetected(Dictionary<string, Position> corrections);
     Task LobbyStarted(string lobbyId, List<Player> players);
     Task PlayerJoinedLobby(Player player);
     Task PlayerDied(string playerId);
