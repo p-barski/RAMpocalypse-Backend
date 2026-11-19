@@ -30,17 +30,17 @@
         "Type": "Player"
       },
       {
-        "URL": "lightning_1.png",
-        "Width": 17,
-        "Height": 53,
-        "ScaleFactor": 3.0,
+        "URL": "weapon_1.png",
+        "Width": 79,
+        "Height": 232,
+        "ScaleFactor": 0.646,
         "Type": "Weapon"
       },
       {
-        "URL": "lightning_2.png",
-        "Width": 72,
-        "Height": 124,
-        "ScaleFactor": 1.0,
+        "URL": "weapon_2.png",
+        "Width": 93,
+        "Height": 292,
+        "ScaleFactor": 0.513,
         "Type": "Weapon"
       }
     ]
