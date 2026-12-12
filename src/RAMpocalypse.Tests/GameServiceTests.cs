@@ -105,6 +105,32 @@ public class GameServiceTests
     }
 
     [Fact]
+    public void HandleProjectileHit_LethalShotInsideTarget_ReportsEntryPointAndReverseDirection()
+    {
+        var config = Substitute.For<IGameConfig>();
+        config.ProjectileDamage.Returns(100);
+        var clock = new TestTimeProvider(1_000_000);
+        var (attacker, target, lobby) = CreateAttackerAndTargetInRange(clock.GetUtcNow().UtcDateTime);
+        var shot = new AttackEntity
+        {
+            Id = "shot",
+            Type = AttackType.Projectile,
+            OwnerId = attacker.Id,
+            CurrentPosition = new Position(480, 478),
+            VelocityVector = new Position(200, 0),
+            CreationTime = clock.GetUtcNow().ToUnixTimeMilliseconds() - 100,
+        };
+        lobby.LongLivedAttacks[shot.Id] = shot;
+
+        var result = new GameService(config, clock).HandleProjectileHit(shot.Id, target, lobby);
+
+        Assert.True(Assert.Single(result.HitPlayers).Died);
+        var hit = Assert.Single(result.AttackEntites);
+        Assert.Equal(AttackType.ProjectileHit, hit.Type);
+        Assert.Equal(new Position(495, 478, -Math.PI / 2), hit.CurrentPosition);
+    }
+
+    [Fact]
     public void HandleProjectileHit_TargetRecentlyJoined_IsSpawnProtectedAndTakesNoDamage()
     {
         var gameConfig = Substitute.For<IGameConfig>();

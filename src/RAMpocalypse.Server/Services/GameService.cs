@@ -347,6 +347,16 @@ public class GameService(IGameConfig gameConfig, TimeProvider timeProvider) : IG
         if (!(Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight))
             return new AttackResult();
 
+        // A hit report can arrive after the projectile has crossed the surface.
+        // Trace back along its path, stopping at the entry point or its spawn.
+        var velocity = attackEntity.VelocityVector;
+        static double TimeToEntry(double offset, double halfExtent, double speed) =>
+            speed == 0 ? double.PositiveInfinity : (offset + Math.CopySign(halfExtent, speed)) / speed;
+        var rewind = Math.Min(deltaTime, Math.Min(
+            TimeToEntry(dx, halfWidth, velocity.X),
+            TimeToEntry(dy, halfHeight, velocity.Y)));
+        var hitPosition = (currentAttackPosition - velocity * rewind) with { Angle = Math.Atan2(-velocity.X, velocity.Y) };
+
         lobby.LongLivedAttacks.TryRemove(attackId, out _);
 
         var oldHealth = hitPlayer.Health;
@@ -372,6 +382,7 @@ public class GameService(IGameConfig gameConfig, TimeProvider timeProvider) : IG
             AttackEntites = [new AttackEntity {
                 Id = attackId,
                 Type = AttackType.ProjectileHit,
+                CurrentPosition = hitPosition,
             }],
             PlayersToNotify = lobby.Players,
         };
