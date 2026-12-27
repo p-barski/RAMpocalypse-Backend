@@ -7,7 +7,7 @@ on:
 
 env:
   AZURE_WEBAPP_NAME: RAMpocalypse
-  DOTNET_VERSION: "10.0.x"
+  DOTNET_VERSION: "11.0.x"
   NODE_VERSION: "26"
 
 jobs:
